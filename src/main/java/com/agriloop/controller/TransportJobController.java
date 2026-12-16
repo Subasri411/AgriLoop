@@ -1,4 +1,3 @@
-
 package com.agriloop.controller;
 
 import java.util.List;
@@ -60,6 +59,34 @@ public class TransportJobController {
         }
 
         return ResponseEntity.ok(repository.findByCollectorId(user.getId()));
+    }
+
+    // View transport jobs for the logged-in industry's purchase requests
+    @GetMapping("/industry/{industryId}")
+    public ResponseEntity<?> getIndustryJobs(
+            @PathVariable Long industryId) {
+
+        User user = currentUserService.getCurrentUser();
+
+        if (!"INDUSTRY".equalsIgnoreCase(user.getRole())
+                || !user.getId().equals(industryId)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("You can only view your own transport jobs!");
+        }
+
+        List<PurchaseRequest> requests =
+                purchaseRequestRepository.findByIndustryId(user.getId());
+
+        if (requests.isEmpty()) {
+            return ResponseEntity.ok(List.of());
+        }
+
+        List<Long> requestIds = requests.stream()
+                .map(PurchaseRequest::getId)
+                .toList();
+
+        return ResponseEntity.ok(
+                repository.findByPurchaseRequestIdIn(requestIds));
     }
 
     // View a transport job

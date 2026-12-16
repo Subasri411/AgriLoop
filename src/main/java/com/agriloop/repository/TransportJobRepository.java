@@ -1,4 +1,3 @@
-
 package com.agriloop.repository;
 
 import java.util.List;
@@ -12,4 +11,6 @@ public interface TransportJobRepository
     List<TransportJob> findByStatus(String status);
 
     List<TransportJob> findByCollectorId(Long collectorId);
+
+    List<TransportJob> findByPurchaseRequestIdIn(List<Long> purchaseRequestIds);
 }
