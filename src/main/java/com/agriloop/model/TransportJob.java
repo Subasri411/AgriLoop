@@ -1,6 +1,7 @@
 package com.agriloop.model;
 
 import jakarta.persistence.*;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
@@ -23,7 +24,23 @@ public class TransportJob {
 
     private String industryConfirmation = "PENDING";
 
+    private Boolean quantityDeducted = false;
+
+    @Column(precision = 12, scale = 2)
+    private BigDecimal transportationFee;
+
+    @Column(length = 30)
+    private String paymentStatus = "PENDING";
+
     private LocalDateTime createdAt = LocalDateTime.now();
+
+    private LocalDateTime acceptedAt;
+
+    private LocalDateTime pickedUpAt;
+
+    private LocalDateTime deliveredAt;
+
+    private LocalDateTime confirmedAt;
 
     public Long getId() {
         return id;
@@ -77,7 +94,63 @@ public class TransportJob {
         this.industryConfirmation = industryConfirmation;
     }
 
+    public Boolean getQuantityDeducted() {
+        return quantityDeducted;
+    }
+
+    public void setQuantityDeducted(Boolean quantityDeducted) {
+        this.quantityDeducted = quantityDeducted;
+    }
+
+    public BigDecimal getTransportationFee() {
+        return transportationFee;
+    }
+
+    public void setTransportationFee(BigDecimal transportationFee) {
+        this.transportationFee = transportationFee;
+    }
+
+    public String getPaymentStatus() {
+        return paymentStatus;
+    }
+
+    public void setPaymentStatus(String paymentStatus) {
+        this.paymentStatus = paymentStatus;
+    }
+
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public LocalDateTime getAcceptedAt() {
+        return acceptedAt;
+    }
+
+    public void setAcceptedAt(LocalDateTime acceptedAt) {
+        this.acceptedAt = acceptedAt;
+    }
+
+    public LocalDateTime getPickedUpAt() {
+        return pickedUpAt;
+    }
+
+    public void setPickedUpAt(LocalDateTime pickedUpAt) {
+        this.pickedUpAt = pickedUpAt;
+    }
+
+    public LocalDateTime getDeliveredAt() {
+        return deliveredAt;
+    }
+
+    public void setDeliveredAt(LocalDateTime deliveredAt) {
+        this.deliveredAt = deliveredAt;
+    }
+
+    public LocalDateTime getConfirmedAt() {
+        return confirmedAt;
+    }
+
+    public void setConfirmedAt(LocalDateTime confirmedAt) {
+        this.confirmedAt = confirmedAt;
     }
 }

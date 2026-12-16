@@ -33,12 +33,18 @@ export function getTransportJobById(jobId) {
 }
 
 /**
- * Accept an available transport job (COLLECTOR only).
+ * Accept an available transport job (COLLECTOR only) and establish the transportation fee.
  * PUT /api/transport/{id}/accept/{collectorId}
  */
-export function acceptTransportJob(jobId, collectorId) {
+export function acceptTransportJob(jobId, collectorId, transportationFee) {
+  const hasFee =
+    transportationFee !== undefined &&
+    transportationFee !== null &&
+    String(transportationFee).trim() !== '';
+
   return apiRequest(`/api/transport/${jobId}/accept/${collectorId}`, {
     method: 'PUT',
+    ...(hasFee ? { body: { transportationFee: Number(transportationFee) } } : {}),
   });
 }
 

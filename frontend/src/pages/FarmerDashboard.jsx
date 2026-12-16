@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ClipboardList,
+  IndianRupee,
   Info,
   LayoutGrid,
   Package,
@@ -18,10 +19,12 @@ import {
   getFarmerRequests,
   rejectPurchaseRequest,
 } from '../api/requestApi';
+import { getFarmerPayouts } from '../api/paymentApi';
 import {
   formatCurrency,
   formatDateTime,
   formatNumber,
+  getEffectiveMinOrderQuantity,
 } from '../utils/roleUtils';
 import DashboardLayout from '../components/layout/DashboardLayout';
 import DashboardLoadingSkeleton from '../components/common/DashboardLoadingSkeleton';
@@ -32,13 +35,15 @@ import ResidueCard from '../components/marketplace/ResidueCard';
 import CreateResidueModal from '../components/marketplace/CreateResidueModal';
 
 async function fetchFarmerWorkspace(farmerId) {
-  const [farmerListings, farmerRequests] = await Promise.all([
+  const [farmerListings, farmerRequests, farmerPayouts] = await Promise.all([
     getFarmerResidues(farmerId),
     getFarmerRequests(farmerId),
+    getFarmerPayouts(farmerId),
   ]);
   return {
     listings: Array.isArray(farmerListings) ? farmerListings : [],
     requests: Array.isArray(farmerRequests) ? farmerRequests : [],
+    payouts: Array.isArray(farmerPayouts) ? farmerPayouts : [],
   };
 }
 
@@ -48,6 +53,7 @@ function FarmerDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [listings, setListings] = useState([]);
   const [requests, setRequests] = useState([]);
+  const [payouts, setPayouts] = useState([]);
   const [isLoading, setIsLoading] = useState(Boolean(userId));
   const [error, setError] = useState('');
   const [banner, setBanner] = useState('');
@@ -59,6 +65,7 @@ function FarmerDashboard() {
     if (!userId) {
       setListings([]);
       setRequests([]);
+      setPayouts([]);
       setIsLoading(false);
       return;
     }
@@ -69,6 +76,7 @@ function FarmerDashboard() {
       const data = await fetchFarmerWorkspace(userId);
       setListings(data.listings);
       setRequests(data.requests);
+      setPayouts(data.payouts);
     } catch (err) {
       setError(err.message || 'Unable to load farmer workspace data.');
     } finally {
@@ -85,6 +93,7 @@ function FarmerDashboard() {
         if (!active) return;
         setListings(data.listings);
         setRequests(data.requests);
+        setPayouts(data.payouts);
         setError('');
       })
       .catch((err) => {
@@ -95,8 +104,24 @@ function FarmerDashboard() {
         if (active) setIsLoading(false);
       });
 
+    const handleWindowFocus = () => {
+      fetchFarmerWorkspace(userId)
+        .then((data) => {
+          if (!active) return;
+          setListings(data.listings);
+          setRequests(data.requests);
+          setPayouts(data.payouts);
+        })
+        .catch(() => {
+          // Keep current state if background focus sync fails
+        });
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+
     return () => {
       active = false;
+      window.removeEventListener('focus', handleWindowFocus);
     };
   }, [userId]);
 
@@ -113,8 +138,21 @@ function FarmerDashboard() {
     const totalVolume = listings.reduce((sum, l) => sum + Number(l.quantity || 0), 0);
     const pendingRequests = requests.filter((r) => r.status === 'PENDING').length;
     const acceptedRequests = requests.filter((r) => r.status === 'ACCEPTED').length;
-    return { activeListings, totalVolume, pendingRequests, acceptedRequests };
-  }, [listings, requests]);
+    const eligiblePayoutTotal = payouts
+      .filter((p) => p.status === 'ELIGIBLE')
+      .reduce((sum, p) => sum + Number(p.amountInr || 0), 0);
+    const pendingPayoutTotal = payouts
+      .filter((p) => p.status === 'PENDING')
+      .reduce((sum, p) => sum + Number(p.amountInr || 0), 0);
+    return {
+      activeListings,
+      totalVolume,
+      pendingRequests,
+      acceptedRequests,
+      eligiblePayoutTotal,
+      pendingPayoutTotal,
+    };
+  }, [listings, requests, payouts]);
 
   const handleCreateResidue = async (formValues) => {
     setIsCreating(true);
@@ -130,6 +168,7 @@ function FarmerDashboard() {
         const data = await fetchFarmerWorkspace(created.farmerId);
         setListings(data.listings);
         setRequests(data.requests);
+        setPayouts(data.payouts);
       }
       return true;
     } catch (err) {
@@ -155,13 +194,39 @@ function FarmerDashboard() {
   };
 
   const handleRequestDecision = async (requestId, decision) => {
-    setBusyId(`${decision}-${requestId}`);
     setError('');
+    if (decision === 'accept') {
+      const targetReq = requests.find((r) => r.id === requestId);
+      const listing = targetReq ? listingById.get(targetReq.residueId) : null;
+      if (listing && targetReq) {
+        const availableQty = Number(listing.quantity || 0);
+        const effectiveMin = getEffectiveMinOrderQuantity(listing);
+        const requestedQty = Number(targetReq.requestedQuantity || 0);
+        if (String(listing.availability || '').toLowerCase() !== 'available' || availableQty <= 0) {
+          setError(`Cannot accept request #${requestId}: listing "${listing.residueType}" is unavailable.`);
+          return;
+        }
+        if (requestedQty + 1e-6 < effectiveMin) {
+          setError(
+            `Cannot accept request #${requestId}: requested quantity (${formatNumber(requestedQty)} ${listing.unit}) is below the minimum order (${formatNumber(effectiveMin)} ${listing.unit}).`,
+          );
+          return;
+        }
+        if (requestedQty > availableQty + 1e-6) {
+          setError(
+            `Cannot accept request #${requestId}: requested quantity (${formatNumber(requestedQty)} ${listing.unit}) exceeds available stock (${formatNumber(availableQty)} ${listing.unit}).`,
+          );
+          return;
+        }
+      }
+    }
+
+    setBusyId(`${decision}-${requestId}`);
     try {
       if (decision === 'accept') {
         await acceptPurchaseRequest(requestId);
         setBanner(
-          `Request #${requestId} accepted! Residue stock updated automatically and a transport job is now available for collectors.`,
+          `Request #${requestId} accepted! A transport job is now available for collectors. Listing stock will be deducted once the industry buyer confirms delivery.`,
         );
       } else {
         await rejectPurchaseRequest(requestId);
@@ -180,6 +245,7 @@ function FarmerDashboard() {
     { id: 'listings', label: 'My Listings', icon: Package, count: listings.length },
     { id: 'requests', label: 'Purchase Requests', icon: ClipboardList, count: stats.pendingRequests },
     { id: 'tracking', label: 'Order & Collection', icon: Truck, count: stats.acceptedRequests },
+    { id: 'payouts', label: 'Payout Allocations', icon: IndianRupee, count: payouts.length },
   ];
 
   const renderRequestRows = (items) => (
@@ -216,7 +282,8 @@ function FarmerDashboard() {
                     </div>
                     {listing && (
                       <div className="small text-secondary">
-                        {listing.location} · Stock: {formatNumber(listing.quantity)} {listing.unit}
+                        {listing.location} · Min: {formatNumber(getEffectiveMinOrderQuantity(listing))}{' '}
+                        {listing.unit} · Stock: {formatNumber(listing.quantity)} {listing.unit}
                       </div>
                     )}
                   </td>
@@ -427,8 +494,8 @@ function FarmerDashboard() {
               >
                 <Info size={16} style={{ color: '#4f7536', flexShrink: 0 }} />
                 <span>
-                  Listings can be created or deleted. Stock quantities update automatically whenever
-                  you accept an industry purchase request. (Direct listing editing is not supported by
+                  Listings can be created or deleted. Stock quantities update automatically when the
+                  industry buyer confirms delivery. (Direct listing editing is not supported by
                   the current backend API.)
                 </span>
               </div>
@@ -496,8 +563,9 @@ function FarmerDashboard() {
                 <Info size={18} className="mt-1 flex-shrink-0" style={{ color: '#4f7536' }} />
                 <div>
                   <strong style={{ color: '#183524' }}>Transport Dispatch Visibility:</strong>{' '}
-                  Every purchase request you accept automatically deducts listing stock and generates a
-                  transport job for collectors. Live transit stage updates (<code>ASSIGNED</code>,{' '}
+                  Every purchase request you accept generates a transport job for collectors, and
+                  listing stock is deducted automatically once the industry buyer confirms delivery.
+                  Live transit stage updates (<code>ASSIGNED</code>,{' '}
                   <code>IN_TRANSIT</code>, <code>COMPLETED</code>) are exposed by the backend only to{' '}
                   <code>COLLECTOR</code> and <code>INDUSTRY</code> accounts.
                 </div>
@@ -510,6 +578,91 @@ function FarmerDashboard() {
                   icon={Truck}
                   title="No accepted orders yet"
                   description="Once you accept a purchase request, it appears here as dispatched to the collector queue."
+                />
+              )}
+            </div>
+          )}
+
+          {activeTab === 'payouts' && (
+            <div className="d-flex flex-column gap-3">
+              <div
+                className="ag-card p-3 d-flex align-items-start gap-2"
+                style={{ background: '#f7faef', borderColor: '#d5e2c6', fontSize: 13.5, color: '#506354' }}
+              >
+                <Info size={18} className="mt-1 flex-shrink-0" style={{ color: '#4f7536' }} />
+                <div>
+                  <strong style={{ color: '#183524' }}>Farmer Payout Allocation Tracking:</strong>{' '}
+                  Once an industry buyer completes payment, your residue proceeds are
+                  recorded as <code>PENDING</code> ({formatCurrency(stats.pendingPayoutTotal)}).
+                  After the buyer confirms delivery, they transition to <code>ELIGIBLE</code> (
+                  {formatCurrency(stats.eligiblePayoutTotal)}). Payout records are tracked in MySQL
+                  for settlement visibility; no automatic bank transfer or escrow is executed.
+                </div>
+              </div>
+
+              {payouts.length > 0 ? (
+                <div className="ag-table-wrap">
+                  <div className="table-responsive">
+                    <table className="table ag-table">
+                      <thead>
+                        <tr>
+                          <th>Allocation</th>
+                          <th>Order &amp; Job</th>
+                          <th>Residue Listing</th>
+                          <th>Allocated Amount</th>
+                          <th>Buyer Payment</th>
+                          <th>Delivery Status</th>
+                          <th className="text-end">Payout Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payouts.map((alloc) => (
+                          <tr key={alloc.id}>
+                            <td className="fw-bold">#{alloc.id}</td>
+                            <td>
+                              <div className="fw-bold">Order #{alloc.purchaseRequestId}</div>
+                              <div className="small text-secondary">
+                                Job #{alloc.transportJobId}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="fw-semibold">
+                                {alloc.residueType || 'Agricultural Residue'}
+                              </div>
+                              {alloc.requestedQuantity != null && (
+                                <div className="small text-secondary">
+                                  {formatNumber(alloc.requestedQuantity)} {alloc.unit || 'units'}
+                                </div>
+                              )}
+                            </td>
+                            <td className="fw-bold">{formatCurrency(alloc.amountInr)}</td>
+                            <td>
+                              <StatusBadge status={alloc.paymentStatus || 'PAID'} />
+                            </td>
+                            <td className="small text-secondary">
+                              {alloc.industryConfirmation === 'CONFIRMED'
+                                ? 'Delivery Confirmed'
+                                : alloc.transportStatus || 'IN_PROGRESS'}
+                            </td>
+                            <td className="text-end">
+                              <StatusBadge
+                                status={alloc.status}
+                                labelOverride={
+                                  alloc.status === 'PENDING' ? 'Payout Pending' : undefined
+                                }
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <EmptyState
+                  icon={IndianRupee}
+                  title="No payout allocations yet"
+                  description="Payout records appear here once an industry buyer completes Razorpay payment for one of your accepted purchase requests."
                 />
               )}
             </div>

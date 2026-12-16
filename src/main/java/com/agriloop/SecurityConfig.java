@@ -79,6 +79,9 @@ public class SecurityConfig {
 
                 .requestMatchers("/api/users/**").authenticated()
 
+                .requestMatchers(HttpMethod.GET, "/api/residues/farmer/**")
+                    .hasRole("FARMER")
+
                 .requestMatchers(HttpMethod.GET, "/api/residues/**")
                     .hasAnyRole("FARMER", "INDUSTRY", "COLLECTOR")
 
@@ -91,6 +94,12 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/requests")
                     .hasRole("INDUSTRY")
 
+                .requestMatchers(HttpMethod.GET, "/api/requests/farmer/**")
+                    .hasRole("FARMER")
+
+                .requestMatchers(HttpMethod.GET, "/api/requests/industry/**")
+                    .hasRole("INDUSTRY")
+
                 .requestMatchers(HttpMethod.GET, "/api/requests/**")
                     .hasAnyRole("FARMER", "INDUSTRY")
 
@@ -101,6 +110,26 @@ public class SecurityConfig {
 
                 .requestMatchers("/api/transport/**")
                     .hasAnyRole("COLLECTOR", "INDUSTRY")
+
+                .requestMatchers(HttpMethod.GET, "/api/payments/config")
+                    .hasAnyRole("FARMER", "INDUSTRY", "COLLECTOR")
+
+                .requestMatchers(HttpMethod.GET, "/api/payments/request/**")
+                    .hasAnyRole("FARMER", "INDUSTRY", "COLLECTOR")
+
+                .requestMatchers("/api/payments/payouts/farmer/**")
+                    .hasRole("FARMER")
+
+                .requestMatchers("/api/payments/payouts/collector/**")
+                    .hasRole("COLLECTOR")
+
+                .requestMatchers(
+                        "/api/payments/industry/**",
+                        "/api/payments/orders",
+                        "/api/payments/verify",
+                        "/api/payments/demo/complete",
+                        "/api/payments/failure")
+                    .hasRole("INDUSTRY")
 
                 .anyRequest().authenticated()
             )

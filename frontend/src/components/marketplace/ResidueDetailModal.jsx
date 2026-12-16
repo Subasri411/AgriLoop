@@ -1,9 +1,16 @@
 import { useState } from 'react';
 import { Modal } from 'react-bootstrap';
-import { ArrowRight, MapPin, Package, ShieldCheck } from 'lucide-react';
-import { formatCurrency, formatNumber } from '../../utils/roleUtils';
+import { ArrowRight, MapPin, Package, Scale, ShieldCheck, User } from 'lucide-react';
+import {
+  formatCurrency,
+  formatFarmerAttribution,
+  formatNumber,
+  getEffectiveMinOrderQuantity,
+} from '../../utils/roleUtils';
 import { getResidueImage, handleImageError } from '../../utils/residueMedia';
 import StatusBadge from '../common/StatusBadge';
+
+const QTY_EPSILON = 1e-6;
 
 function ResidueDetailModal({
   listing,
@@ -12,6 +19,7 @@ function ResidueDetailModal({
   onSubmitRequest,
   isSubmitting = false,
   canRequest = false,
+  serverError = '',
 }) {
   const [requestedQuantity, setRequestedQuantity] = useState('');
   const [localError, setLocalError] = useState('');
@@ -25,9 +33,16 @@ function ResidueDetailModal({
 
   if (!listing) return null;
 
+  const availableQty = Number(listing.quantity || 0);
+  const effectiveMin = getEffectiveMinOrderQuantity(listing);
+  const isFinalRemainderBelowConfiguredMin =
+    listing.minOrderQuantity != null &&
+    availableQty > 0 &&
+    availableQty + QTY_EPSILON < Number(listing.minOrderQuantity);
+
   const isAvailable =
     String(listing.availability || '').toLowerCase() === 'available' &&
-    Number(listing.quantity) > 0;
+    availableQty > 0;
 
   const qtyNumber = Number(requestedQuantity);
   const estimatedTotal =
@@ -37,13 +52,19 @@ function ResidueDetailModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!qtyNumber || qtyNumber <= 0) {
+    if (!qtyNumber || Number.isNaN(qtyNumber) || qtyNumber <= 0) {
       setLocalError('Requested quantity must be greater than zero.');
       return;
     }
-    if (qtyNumber > Number(listing.quantity)) {
+    if (qtyNumber + QTY_EPSILON < effectiveMin) {
       setLocalError(
-        `Requested quantity cannot exceed available stock (${formatNumber(listing.quantity)} ${listing.unit}).`,
+        `Requested quantity must be at least ${formatNumber(effectiveMin)} ${listing.unit}.`,
+      );
+      return;
+    }
+    if (qtyNumber > availableQty + QTY_EPSILON) {
+      setLocalError(
+        `Requested quantity cannot exceed available stock (${formatNumber(availableQty)} ${listing.unit}).`,
       );
       return;
     }
@@ -76,11 +97,15 @@ function ResidueDetailModal({
                 borderRadius: 14,
               }}
             />
-            <div className="mt-3 d-flex align-items-center justify-content-between">
+            <div className="mt-3 d-flex align-items-center justify-content-between gap-2 flex-wrap">
               <StatusBadge status={listing.availability} />
               <span className="text-secondary small fw-semibold">
-                Listing #{listing.id} · Farmer #{listing.farmerId}
+                Listing #{listing.id}
               </span>
+            </div>
+            <div className="mt-2 d-flex align-items-center gap-1 small fw-semibold" style={{ color: '#244c34' }}>
+              <User size={14} style={{ color: '#6d914b', flexShrink: 0 }} />
+              <span>{formatFarmerAttribution(listing)}</span>
             </div>
           </div>
 
@@ -88,7 +113,11 @@ function ResidueDetailModal({
             <div className="d-flex flex-wrap gap-3 mb-3" style={{ fontSize: 14, color: '#556759' }}>
               <span className="d-inline-flex align-items-center gap-1">
                 <Package size={16} style={{ color: '#6d914b' }} />
-                <strong>{formatNumber(listing.quantity)}</strong> {listing.unit} available
+                <strong>{formatNumber(availableQty)}</strong> {listing.unit} available
+              </span>
+              <span className="d-inline-flex align-items-center gap-1">
+                <Scale size={16} style={{ color: '#6d914b' }} />
+                Min order: <strong>{formatNumber(effectiveMin)}</strong> {listing.unit}
               </span>
               <span className="d-inline-flex align-items-center gap-1">
                 <MapPin size={16} style={{ color: '#6d914b' }} />
@@ -119,16 +148,23 @@ function ResidueDetailModal({
                   </div>
                 ) : (
                   <>
+                    {isFinalRemainderBelowConfiguredMin && (
+                      <div className="alert alert-info py-2 small mb-2">
+                        Remaining stock ({formatNumber(availableQty)} {listing.unit}) is below the original{' '}
+                        {formatNumber(listing.minOrderQuantity)} {listing.unit} minimum and can be ordered in full as a final purchase.
+                      </div>
+                    )}
+
                     <div className="d-flex flex-wrap gap-2">
                       <input
                         id="requestQtyInput"
                         type="number"
                         step="any"
-                        min="0.01"
-                        max={listing.quantity}
+                        min={effectiveMin}
+                        max={availableQty}
                         className="ag-input"
-                        style={{ maxWidth: 210 }}
-                        placeholder={`Max ${formatNumber(listing.quantity)} ${listing.unit}`}
+                        style={{ maxWidth: 230 }}
+                        placeholder={`Min ${formatNumber(effectiveMin)} – Max ${formatNumber(availableQty)} ${listing.unit}`}
                         value={requestedQuantity}
                         onChange={(e) => setRequestedQuantity(e.target.value)}
                         required
@@ -149,8 +185,10 @@ function ResidueDetailModal({
                       </div>
                     )}
 
-                    {localError && (
-                      <div className="text-danger small mt-2 fw-semibold">{localError}</div>
+                    {(localError || serverError) && (
+                      <div className="text-danger small mt-2 fw-semibold">
+                        {localError || serverError}
+                      </div>
                     )}
 
                     <div className="mt-2 d-flex align-items-center gap-1 text-secondary" style={{ fontSize: 12 }}>

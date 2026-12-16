@@ -14,6 +14,13 @@ const STATUS_STYLES = {
   },
   CONFIRMED: { label: 'Delivery Confirmed', tone: 'ag-status-success' },
   COMPLETED: { label: 'Delivery Confirmed', tone: 'ag-status-success' },
+  PAID: { label: 'Payment Verified', tone: 'ag-status-success' },
+  CREATED: { label: 'Order Created', tone: 'ag-status-info' },
+  FAILED: { label: 'Payment Failed', tone: 'ag-status-danger' },
+  CANCELLED: { label: 'Payment Cancelled', tone: 'ag-status-warning' },
+  NOT_READY: { label: 'Awaiting Collector', tone: 'ag-status-neutral' },
+  ELIGIBLE: { label: 'Eligible for Settlement', tone: 'ag-status-success' },
+  RECORDED: { label: 'Platform Fee Recorded', tone: 'ag-status-neutral' },
 };
 
 function StatusBadge({ status, labelOverride }) {

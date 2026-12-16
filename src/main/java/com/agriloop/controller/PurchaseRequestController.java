@@ -1,6 +1,7 @@
 
 package com.agriloop.controller;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
@@ -15,26 +16,32 @@ import com.agriloop.model.User;
 import com.agriloop.repository.PurchaseRequestRepository;
 import com.agriloop.repository.ResidueListingRepository;
 import com.agriloop.repository.TransportJobRepository;
+import com.agriloop.repository.UserRepository;
 import com.agriloop.service.CurrentUserService;
 
 @RestController
 @RequestMapping("/api/requests")
 public class PurchaseRequestController {
 
+    private static final double QUANTITY_EPSILON = 1e-6;
+
     private final PurchaseRequestRepository repository;
     private final TransportJobRepository transportJobRepository;
     private final ResidueListingRepository residueRepository;
+    private final UserRepository userRepository;
     private final CurrentUserService currentUserService;
 
     public PurchaseRequestController(
             PurchaseRequestRepository repository,
             TransportJobRepository transportJobRepository,
             ResidueListingRepository residueRepository,
+            UserRepository userRepository,
             CurrentUserService currentUserService) {
 
         this.repository = repository;
         this.transportJobRepository = transportJobRepository;
         this.residueRepository = residueRepository;
+        this.userRepository = userRepository;
         this.currentUserService = currentUserService;
     }
 
@@ -45,12 +52,18 @@ public class PurchaseRequestController {
 
         User user = currentUserService.getCurrentUser();
 
-        if (!"INDUSTRY".equalsIgnoreCase(user.getRole())) {
+        if (user == null || user.getId() == null || !"INDUSTRY".equalsIgnoreCase(user.getRole())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body("Only industries can create purchase requests!");
         }
 
-        if (request.getRequestedQuantity() <= 0) {
+        if (request == null || request.getResidueId() == null) {
+            return ResponseEntity.badRequest()
+                    .body("Residue listing ID is required!");
+        }
+
+        if (!Double.isFinite(request.getRequestedQuantity())
+                || request.getRequestedQuantity() <= 0) {
             return ResponseEntity.badRequest()
                     .body("Requested quantity must be greater than zero!");
         }
@@ -62,19 +75,28 @@ public class PurchaseRequestController {
             return ResponseEntity.notFound().build();
         }
 
-        if (!"Available".equalsIgnoreCase(residue.getAvailability())) {
+        if (!"Available".equalsIgnoreCase(residue.getAvailability())
+                || residue.getQuantity() <= 0) {
             return ResponseEntity.badRequest()
                     .body("This residue listing is not available!");
         }
 
-        if (request.getRequestedQuantity() > residue.getQuantity()) {
+        User listingOwner = CurrentUserService.findVerifiedFarmerById(
+                residue.getFarmerId(), userRepository);
+        if (listingOwner == null) {
             return ResponseEntity.badRequest()
-                    .body("Requested quantity exceeds available stock!");
+                    .body("Residue listing owner is not a valid FARMER account!");
         }
 
-        // Get industry ID from authenticated user
+        String qtyError = validateQuantityBounds(
+                request.getRequestedQuantity(), residue, false);
+        if (qtyError != null) {
+            return ResponseEntity.badRequest().body(qtyError);
+        }
+
+        // Get industry ID from authenticated user and owner from verified listing
         request.setIndustryId(user.getId());
-        request.setFarmerId(residue.getFarmerId());
+        request.setFarmerId(listingOwner.getId());
         request.setStatus("PENDING");
 
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -86,16 +108,18 @@ public class PurchaseRequestController {
     public ResponseEntity<?> getFarmerRequests(
             @PathVariable Long farmerId) {
 
-        User user = currentUserService.getCurrentUser();
+        User verifiedFarmer = CurrentUserService.resolveVerifiedFarmer(
+                currentUserService, userRepository);
 
-        if (!"FARMER".equalsIgnoreCase(user.getRole())
-                || !user.getId().equals(farmerId)) {
+        if (verifiedFarmer == null
+                || farmerId == null
+                || !verifiedFarmer.getId().equals(farmerId)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body("You can only view your own requests!");
         }
 
         return ResponseEntity.ok(
-                repository.findByFarmerId(user.getId()));
+                repository.findByFarmerId(verifiedFarmer.getId()));
     }
 
     // View requests sent by the logged-in industry
@@ -105,7 +129,9 @@ public class PurchaseRequestController {
 
         User user = currentUserService.getCurrentUser();
 
-        if (!"INDUSTRY".equalsIgnoreCase(user.getRole())
+        if (user == null || user.getId() == null
+                || industryId == null
+                || !"INDUSTRY".equalsIgnoreCase(user.getRole())
                 || !user.getId().equals(industryId)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body("You can only view your own requests!");
@@ -120,11 +146,16 @@ public class PurchaseRequestController {
     @Transactional
     public ResponseEntity<?> acceptRequest(@PathVariable Long id) {
 
-        User user = currentUserService.getCurrentUser();
+        User verifiedFarmer = CurrentUserService.resolveVerifiedFarmer(
+                currentUserService, userRepository);
 
-        if (!"FARMER".equalsIgnoreCase(user.getRole())) {
+        if (verifiedFarmer == null) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body("Only farmers can accept requests!");
+        }
+
+        if (id == null) {
+            return ResponseEntity.badRequest().body("Request ID is required!");
         }
 
         PurchaseRequest request = repository.findById(id).orElse(null);
@@ -133,7 +164,7 @@ public class PurchaseRequestController {
             return ResponseEntity.notFound().build();
         }
 
-        if (!user.getId().equals(request.getFarmerId())) {
+        if (!verifiedFarmer.getId().equals(request.getFarmerId())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body("You cannot accept another farmer's request!");
         }
@@ -151,21 +182,22 @@ public class PurchaseRequestController {
                     .body("Residue listing not found!");
         }
 
-        if (request.getRequestedQuantity() > residue.getQuantity()) {
+        if (!verifiedFarmer.getId().equals(residue.getFarmerId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("You can only accept requests for your own residue listings!");
+        }
+
+        if (!"Available".equalsIgnoreCase(residue.getAvailability())
+                || residue.getQuantity() <= 0) {
             return ResponseEntity.badRequest()
-                    .body("Not enough residue stock available!");
+                    .body("This residue listing is not available!");
         }
 
-        double remainingQuantity = residue.getQuantity()
-                - request.getRequestedQuantity();
-
-        residue.setQuantity(remainingQuantity);
-
-        if (remainingQuantity == 0) {
-            residue.setAvailability("Unavailable");
+        String qtyError = validateQuantityBounds(
+                request.getRequestedQuantity(), residue, true);
+        if (qtyError != null) {
+            return ResponseEntity.badRequest().body(qtyError);
         }
-
-        residueRepository.save(residue);
 
         request.setStatus("ACCEPTED");
         PurchaseRequest savedRequest = repository.save(request);
@@ -181,11 +213,16 @@ public class PurchaseRequestController {
     @PutMapping("/{id}/reject")
     public ResponseEntity<?> rejectRequest(@PathVariable Long id) {
 
-        User user = currentUserService.getCurrentUser();
+        User verifiedFarmer = CurrentUserService.resolveVerifiedFarmer(
+                currentUserService, userRepository);
 
-        if (!"FARMER".equalsIgnoreCase(user.getRole())) {
+        if (verifiedFarmer == null) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body("Only farmers can reject requests!");
+        }
+
+        if (id == null) {
+            return ResponseEntity.badRequest().body("Request ID is required!");
         }
 
         PurchaseRequest request = repository.findById(id).orElse(null);
@@ -194,9 +231,17 @@ public class PurchaseRequestController {
             return ResponseEntity.notFound().build();
         }
 
-        if (!user.getId().equals(request.getFarmerId())) {
+        if (!verifiedFarmer.getId().equals(request.getFarmerId())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body("You cannot reject another farmer's request!");
+        }
+
+        if (request.getResidueId() != null) {
+            ResidueListing residue = residueRepository.findById(request.getResidueId()).orElse(null);
+            if (residue != null && !verifiedFarmer.getId().equals(residue.getFarmerId())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body("You can only reject requests for your own residue listings!");
+            }
         }
 
         if (!"PENDING".equals(request.getStatus())) {
@@ -206,5 +251,40 @@ public class PurchaseRequestController {
 
         request.setStatus("REJECTED");
         return ResponseEntity.ok(repository.save(request));
+    }
+
+    private String validateQuantityBounds(
+            double requestedQuantity,
+            ResidueListing residue,
+            boolean isAccept) {
+
+        if (!Double.isFinite(requestedQuantity) || requestedQuantity <= 0) {
+            return "Requested quantity must be greater than zero!";
+        }
+
+        double available = residue.getQuantity();
+        double effectiveMin = residue.resolveEffectiveMinOrderQuantity();
+        String unit = (residue.getUnit() != null && !residue.getUnit().isBlank())
+                ? residue.getUnit().trim()
+                : "units";
+
+        if (requestedQuantity + QUANTITY_EPSILON < effectiveMin) {
+            return String.format(
+                    "Requested quantity must be at least %s %s!",
+                    formatQuantity(effectiveMin),
+                    unit);
+        }
+
+        if (requestedQuantity > available + QUANTITY_EPSILON) {
+            return isAccept
+                    ? "Not enough residue stock available!"
+                    : "Requested quantity exceeds available stock!";
+        }
+
+        return null;
+    }
+
+    private static String formatQuantity(double value) {
+        return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
     }
 }

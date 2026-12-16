@@ -1,9 +1,16 @@
-import { MapPin, Package } from 'lucide-react';
-import { formatCurrency, formatNumber } from '../../utils/roleUtils';
+import { MapPin, Package, Scale, User } from 'lucide-react';
+import {
+  formatCurrency,
+  formatFarmerAttribution,
+  formatNumber,
+  getEffectiveMinOrderQuantity,
+} from '../../utils/roleUtils';
 import { getResidueImage, handleImageError } from '../../utils/residueMedia';
 import StatusBadge from '../common/StatusBadge';
 
 function ResidueCard({ listing, actions, onInspect }) {
+  const effectiveMin = getEffectiveMinOrderQuantity(listing);
+
   return (
     <article className="ag-residue-card">
       <div className="ag-residue-img-wrap">
@@ -33,10 +40,19 @@ function ResidueCard({ listing, actions, onInspect }) {
           <span className="ag-tag flex-shrink-0">#{listing.id}</span>
         </div>
 
+        <div className="d-flex align-items-center gap-1 mt-1" style={{ fontSize: 12.5, color: '#244c34', fontWeight: 600 }}>
+          <User size={13} style={{ color: '#6c914b', flexShrink: 0 }} />
+          <span className="text-truncate">{formatFarmerAttribution(listing)}</span>
+        </div>
+
         <div className="d-flex flex-wrap gap-3 my-2" style={{ fontSize: 13, color: '#506354' }}>
           <span className="d-inline-flex align-items-center gap-1">
             <Package size={14} style={{ color: '#6c914b', flexShrink: 0 }} />
             <strong>{formatNumber(listing.quantity)}</strong> {listing.unit}
+          </span>
+          <span className="d-inline-flex align-items-center gap-1">
+            <Scale size={14} style={{ color: '#6c914b', flexShrink: 0 }} />
+            Min: <strong>{formatNumber(effectiveMin)}</strong> {listing.unit}
           </span>
           <span className="d-inline-flex align-items-center gap-1 text-truncate" style={{ maxWidth: 220 }}>
             <MapPin size={14} style={{ color: '#6c914b', flexShrink: 0 }} />

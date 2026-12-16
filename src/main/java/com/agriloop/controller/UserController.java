@@ -117,6 +117,7 @@ public class UserController {
         return ResponseEntity.ok(Map.of(
                 "message", "Login successful!",
                 "token", token,
+                "id", existingUser.getId(),
                 "name", existingUser.getName(),
                 "email", existingUser.getEmail(),
                 "role", existingUser.getRole()

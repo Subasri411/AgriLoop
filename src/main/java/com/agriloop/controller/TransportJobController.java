@@ -1,17 +1,25 @@
 package com.agriloop.controller;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import com.agriloop.dto.AcceptTransportJobRequest;
+import com.agriloop.model.ResidueListing;
 import com.agriloop.model.TransportJob;
 import com.agriloop.model.PurchaseRequest;
 import com.agriloop.model.User;
+import com.agriloop.repository.ResidueListingRepository;
 import com.agriloop.repository.TransportJobRepository;
 import com.agriloop.repository.PurchaseRequestRepository;
 import com.agriloop.service.CurrentUserService;
+import com.agriloop.service.PaymentService;
 
 @RestController
 @RequestMapping("/api/transport")
@@ -19,16 +27,22 @@ public class TransportJobController {
 
     private final TransportJobRepository repository;
     private final PurchaseRequestRepository purchaseRequestRepository;
+    private final ResidueListingRepository residueListingRepository;
     private final CurrentUserService currentUserService;
+    private final PaymentService paymentService;
 
     public TransportJobController(
             TransportJobRepository repository,
             PurchaseRequestRepository purchaseRequestRepository,
-            CurrentUserService currentUserService) {
+            ResidueListingRepository residueListingRepository,
+            CurrentUserService currentUserService,
+            PaymentService paymentService) {
 
         this.repository = repository;
         this.purchaseRequestRepository = purchaseRequestRepository;
+        this.residueListingRepository = residueListingRepository;
         this.currentUserService = currentUserService;
+        this.paymentService = paymentService;
     }
 
     // View available transport jobs - COLLECTOR only
@@ -125,7 +139,8 @@ public class TransportJobController {
     @PutMapping("/{id}/accept/{collectorId}")
     public ResponseEntity<?> acceptJob(
             @PathVariable Long id,
-            @PathVariable Long collectorId) {
+            @PathVariable Long collectorId,
+            @RequestBody(required = false) AcceptTransportJobRequest body) {
 
         User user = currentUserService.getCurrentUser();
 
@@ -146,13 +161,25 @@ public class TransportJobController {
                     .body("This job is no longer available!");
         }
 
+        BigDecimal fee = paymentService.getDefaultTransportFeeInr();
+        if (body != null && body.getTransportationFee() != null) {
+            if (body.getTransportationFee().compareTo(BigDecimal.ZERO) <= 0) {
+                return ResponseEntity.badRequest()
+                        .body("Transportation fee must be greater than zero!");
+            }
+            fee = body.getTransportationFee().setScale(2, RoundingMode.HALF_UP);
+        }
+
         job.setCollectorId(user.getId());
+        job.setTransportationFee(fee);
+        job.setPaymentStatus("PENDING");
         job.setStatus("ASSIGNED");
+        job.setAcceptedAt(LocalDateTime.now());
 
         return ResponseEntity.ok(repository.save(job));
     }
 
-    // Confirm pickup - assigned collector only
+    // Confirm pickup - assigned collector only (requires verified buyer payment)
     @PutMapping("/{id}/pickup/{collectorId}")
     public ResponseEntity<?> confirmPickup(
             @PathVariable Long id,
@@ -182,13 +209,20 @@ public class TransportJobController {
                     .body("This job is not ready for pickup!");
         }
 
+        if (!paymentService.isPurchaseRequestPaid(job.getPurchaseRequestId())
+                || !"PAID".equalsIgnoreCase(job.getPaymentStatus())) {
+            return ResponseEntity.badRequest()
+                    .body("Buyer payment must be verified before pickup can proceed!");
+        }
+
         job.setPickupStatus("PICKED_UP");
         job.setStatus("IN_TRANSIT");
+        job.setPickedUpAt(LocalDateTime.now());
 
         return ResponseEntity.ok(repository.save(job));
     }
 
-    // Confirm delivery - assigned collector only
+    // Confirm delivery - assigned collector only (requires verified buyer payment)
     @PutMapping("/{id}/deliver/{collectorId}")
     public ResponseEntity<?> confirmDelivery(
             @PathVariable Long id,
@@ -218,14 +252,21 @@ public class TransportJobController {
                     .body("This job is not currently in transit!");
         }
 
+        if (!paymentService.isPurchaseRequestPaid(job.getPurchaseRequestId())) {
+            return ResponseEntity.badRequest()
+                    .body("Buyer payment must be verified before delivery can proceed!");
+        }
+
         job.setDeliveryStatus("DELIVERED");
         job.setStatus("DELIVERED_PENDING_CONFIRMATION");
+        job.setDeliveredAt(LocalDateTime.now());
 
         return ResponseEntity.ok(repository.save(job));
     }
 
-    // Confirm receipt - original industry only
+    // Confirm receipt - original industry only (marks farmer & collector payouts ELIGIBLE)
     @PutMapping("/{id}/confirm-delivery/{industryId}")
+    @Transactional
     public ResponseEntity<?> confirmIndustryDelivery(
             @PathVariable Long id,
             @PathVariable Long industryId) {
@@ -257,14 +298,60 @@ public class TransportJobController {
                     .body("You cannot confirm another industry's delivery!");
         }
 
+        if ("COMPLETED".equalsIgnoreCase(job.getStatus())
+                || "CONFIRMED".equalsIgnoreCase(job.getIndustryConfirmation())
+                || Boolean.TRUE.equals(job.getQuantityDeducted())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body("Delivery has already been confirmed!");
+        }
+
         if (!"DELIVERED_PENDING_CONFIRMATION".equalsIgnoreCase(job.getStatus())) {
             return ResponseEntity.badRequest()
                     .body("Delivery is not ready for confirmation!");
         }
 
+        if (!paymentService.isPurchaseRequestPaid(job.getPurchaseRequestId())) {
+            return ResponseEntity.badRequest()
+                    .body("Payment must be verified before delivery confirmation!");
+        }
+
+        ResidueListing residue = residueListingRepository
+                .findById(request.getResidueId()).orElse(null);
+
+        if (residue == null) {
+            return ResponseEntity.badRequest()
+                    .body("Associated residue listing not found!");
+        }
+
+        if (request.getRequestedQuantity() <= 0) {
+            return ResponseEntity.badRequest()
+                    .body("Invalid purchase request quantity!");
+        }
+
+        double rawRemaining = residue.getQuantity() - request.getRequestedQuantity();
+        if (rawRemaining < -1e-6) {
+            return ResponseEntity.badRequest()
+                    .body("Insufficient remaining stock on residue listing to confirm delivery!");
+        }
+
+        double remainingQuantity = Math.round(rawRemaining * 10000.0) / 10000.0;
+        if (remainingQuantity <= 1e-6) {
+            remainingQuantity = 0.0;
+            residue.setAvailability("Unavailable");
+        } else {
+            residue.setAvailability("Available");
+        }
+        residue.setQuantity(remainingQuantity);
+        residueListingRepository.save(residue);
+
         job.setIndustryConfirmation("CONFIRMED");
         job.setStatus("COMPLETED");
+        job.setConfirmedAt(LocalDateTime.now());
+        job.setQuantityDeducted(true);
+        TransportJob savedJob = repository.save(job);
 
-        return ResponseEntity.ok(repository.save(job));
+        paymentService.markPayoutsEligibleForPurchaseRequest(job.getPurchaseRequestId());
+
+        return ResponseEntity.ok(savedJob);
     }
 }

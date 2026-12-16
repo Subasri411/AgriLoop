@@ -5,16 +5,20 @@ import { apiRequest } from './apiClient';
  * POST /api/residues
  */
 export function createResidue(payload) {
+  const body = {
+    residueType: payload.residueType.trim(),
+    quantity: Number(payload.quantity),
+    unit: payload.unit.trim(),
+    pricePerUnit: Number(payload.pricePerUnit),
+    location: payload.location.trim(),
+    description: payload.description?.trim() || '',
+  };
+  if (payload.minOrderQuantity !== undefined && payload.minOrderQuantity !== null && payload.minOrderQuantity !== '') {
+    body.minOrderQuantity = Number(payload.minOrderQuantity);
+  }
   return apiRequest('/api/residues', {
     method: 'POST',
-    body: {
-      residueType: payload.residueType.trim(),
-      quantity: Number(payload.quantity),
-      unit: payload.unit.trim(),
-      pricePerUnit: Number(payload.pricePerUnit),
-      location: payload.location.trim(),
-      description: payload.description?.trim() || '',
-    },
+    body,
   });
 }
 

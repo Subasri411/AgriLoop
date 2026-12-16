@@ -61,3 +61,37 @@ export function formatDateTime(value) {
     timeStyle: 'short',
   });
 }
+
+export const DEFAULT_MIN_ORDER_QUANTITY = 0.01;
+
+export function getEffectiveMinOrderQuantity(listing) {
+  if (!listing) return DEFAULT_MIN_ORDER_QUANTITY;
+  const available = Number(listing.quantity || 0);
+  if (Number.isNaN(available) || available <= 0) {
+    const configured = Number(listing.minOrderQuantity);
+    return !Number.isNaN(configured) && configured > 0
+      ? configured
+      : DEFAULT_MIN_ORDER_QUANTITY;
+  }
+  const backendEffective = Number(listing.effectiveMinOrderQuantity);
+  if (listing.effectiveMinOrderQuantity != null && !Number.isNaN(backendEffective) && backendEffective > 0) {
+    return Math.min(backendEffective, available);
+  }
+  const configured = Number(listing.minOrderQuantity);
+  const baseMin = !Number.isNaN(configured) && configured > 0
+    ? configured
+    : DEFAULT_MIN_ORDER_QUANTITY;
+  return Math.min(baseMin, available);
+}
+
+export function formatFarmerAttribution(listing, fallbackFarmerId = null) {
+  const farmerId = listing?.farmerId ?? fallbackFarmerId;
+  const farmerName = listing?.farmerName?.trim();
+  if (farmerName && farmerId != null) {
+    return `${farmerName} (Farmer #${farmerId})`;
+  }
+  if (farmerName) {
+    return farmerName;
+  }
+  return farmerId != null ? `Farmer #${farmerId}` : 'Farmer unavailable';
+}

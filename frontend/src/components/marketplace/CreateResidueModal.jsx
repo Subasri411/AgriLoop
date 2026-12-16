@@ -16,6 +16,7 @@ const PRESET_RESIDUES = [
 const INITIAL_FORM = {
   residueType: '',
   quantity: '',
+  minOrderQuantity: '',
   unit: 'Tons',
   pricePerUnit: '',
   location: '',
@@ -36,14 +37,23 @@ function CreateResidueModal({ show, onHide, onCreate, isSubmitting = false, defa
   const handleSubmit = async (e) => {
     e.preventDefault();
     const qty = Number(form.quantity);
+    const minQty = Number(form.minOrderQuantity);
     const price = Number(form.pricePerUnit);
 
     if (!form.residueType.trim()) {
       setError('Please enter the residue type (e.g. Rice Straw, Wheat Straw).');
       return;
     }
-    if (!qty || qty <= 0) {
+    if (!qty || Number.isNaN(qty) || qty <= 0) {
       setError('Quantity must be greater than zero.');
+      return;
+    }
+    if (form.minOrderQuantity === '' || Number.isNaN(minQty) || minQty <= 0) {
+      setError(`Minimum order quantity must be greater than zero (${form.unit}).`);
+      return;
+    }
+    if (minQty > qty) {
+      setError(`Minimum order quantity cannot exceed listed quantity (${qty} ${form.unit}).`);
       return;
     }
     if (form.pricePerUnit === '' || Number.isNaN(price) || price < 0) {
@@ -106,9 +116,9 @@ function CreateResidueModal({ show, onHide, onCreate, isSubmitting = false, defa
           </div>
 
           <div className="row g-3">
-            <div className="col-sm-6">
+            <div className="col-sm-4">
               <label className="ag-label" htmlFor="residueQtyInput">
-                Quantity *
+                Quantity ({form.unit}) *
               </label>
               <input
                 id="residueQtyInput"
@@ -123,7 +133,25 @@ function CreateResidueModal({ show, onHide, onCreate, isSubmitting = false, defa
               />
             </div>
 
-            <div className="col-sm-6">
+            <div className="col-sm-4">
+              <label className="ag-label" htmlFor="residueMinOrderInput">
+                Min Order ({form.unit}) *
+              </label>
+              <input
+                id="residueMinOrderInput"
+                type="number"
+                step="any"
+                min="0.01"
+                max={form.quantity || undefined}
+                className="ag-input"
+                placeholder="e.g., 2"
+                value={form.minOrderQuantity}
+                onChange={handleChange('minOrderQuantity')}
+                required
+              />
+            </div>
+
+            <div className="col-sm-4">
               <label className="ag-label" htmlFor="residueUnitSelect">
                 Unit *
               </label>
@@ -140,6 +168,10 @@ function CreateResidueModal({ show, onHide, onCreate, isSubmitting = false, defa
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="text-secondary" style={{ fontSize: 12, marginTop: -6 }}>
+            Minimum order quantity uses the same unit ({form.unit}) as the total listing quantity.
           </div>
 
           <div className="row g-3">
